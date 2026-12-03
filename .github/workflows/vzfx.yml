@@ -1,0 +1,32 @@
+# Compila la herramienta vzfx (emisivo y reflejo en prendas .ydd) para Windows, con .NET dentro.
+# El resultado se sube a la release «vzfx» (prerelease: no afecta a las actualizaciones de la app).
+name: vzfx
+on:
+  push:
+    paths: ['tools/vzfx/**', '.github/workflows/vzfx.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Compilar
+        run: dotnet publish tools/vzfx/vzfx/vzfx.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o out
+      - name: Empaquetar
+        shell: pwsh
+        run: |
+          Copy-Item tools/vzfx/CodeWalker.Core/NOTICE-CodeWalker.txt out/
+          Compress-Archive -Path out/* -DestinationPath vzfx-win-x64.zip -Force
+      - name: Publicar en la release vzfx
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          gh release view vzfx 2>$null
+          if ($LASTEXITCODE -ne 0) { gh release create vzfx --prerelease --latest=false --title "vzfx (herramienta interna)" --notes "Herramienta interna de VZ Studio. No es una versión de la app." }
+          gh release upload vzfx vzfx-win-x64.zip --clobber

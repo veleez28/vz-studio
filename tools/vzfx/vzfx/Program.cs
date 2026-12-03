@@ -1,0 +1,103 @@
+// VZ Studio · vzfx: modifica las prendas (.ydd) para que brillen de noche o reflejen solo el dibujo.
+// Usa CodeWalker.Core (MIT, dexyfex). Uso: vzfx trabajo.json  → escribe los archivos indicados y "ok" en la salida.
+using System;
+using System.IO;
+using System.Text.Json;
+using System.Globalization;
+using System.Xml;
+using System.Collections.Generic;
+using CodeWalker.GameFiles;
+using CodeWalker.Utils;
+
+static class P {
+  static readonly CultureInfo IC = CultureInfo.InvariantCulture;
+  static int Main(string[] a) {
+    try {
+      var job = JsonDocument.Parse(File.ReadAllText(a[0])).RootElement;
+      if (job.TryGetProperty("ytd", out var yt)) MakeYtd(yt.GetProperty("dds").GetString(), yt.GetProperty("name").GetString(), yt.GetProperty("out").GetString());
+      if (job.TryGetProperty("ydd", out var yd)) {
+        float em = job.TryGetProperty("emissive", out var e) ? (float)e.GetDouble() : 0;
+        float rp = 0; string env = null;
+        if (job.TryGetProperty("reflect", out var r) && r.ValueKind == JsonValueKind.Object) { rp = (float)r.GetProperty("power").GetDouble(); env = r.GetProperty("env").GetString(); }
+        Ydd(yd.GetString(), job.GetProperty("out").GetString(), em, rp, env);
+      }
+      Console.WriteLine("ok"); return 0;
+    } catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 1; }
+  }
+
+  static void MakeYtd(string dds, string name, string outp) {
+    var tex = DDSIO.GetTexture(File.ReadAllBytes(dds)); tex.Name = name; tex.NameHash = JenkHash.GenHash(name.ToLowerInvariant());
+    var td = new TextureDictionary(); td.BuildFromTextureList(new List<Texture> { tex });
+    var y = new YtdFile { TextureDict = td }; File.WriteAllBytes(outp, y.Save());
+  }
+
+  static string V(string n, float x, float y = 0, float z = 0, float w = 0) => "<Item name=\"" + n + "\" type=\"Vector\" x=\"" + x.ToString(IC) + "\" y=\"" + y.ToString(IC) + "\" z=\"" + z.ToString(IC) + "\" w=\"" + w.ToString(IC) + "\" />";
+  static string T(string n, string v) => "<Item name=\"" + n + "\" type=\"Texture\"><Name>" + v + "</Name></Item>";
+  static XmlNode Data(XmlNode g) => g.SelectSingleNode("VertexBuffer/Data") ?? g.SelectSingleNode("VertexBuffer/Data1") ?? g.SelectSingleNode("VertexBuffer/Data2");
+
+  static void Ydd(string inp, string outp, float emissive, float reflect, string env) {
+    var data = File.ReadAllBytes(inp); var fe = RpfFile.CreateResourceFileEntry(ref data, 165); fe.Name = Path.GetFileName(inp); data = ResourceBuilder.Decompress(data);
+    var y = new YddFile(); y.Load(data, fe);
+    var dir = Path.Combine(Path.GetTempPath(), "vzfx_" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(dir);
+    try {
+      var doc = new XmlDocument(); doc.LoadXml(YddXml.GetXml(y, dir));
+      foreach (XmlElement d in doc.SelectNodes("/DrawableDictionary/Item")) {
+        var sh = (XmlElement)d.SelectSingleNode("ShaderGroup/Shaders/Item"); if (sh == null) continue;   // sombreador 0 = modelo de alta calidad
+        string Tex(string n) { var x = sh.SelectSingleNode("Parameters/Item[@name='" + n + "']/Name"); return x == null || x.InnerText == "" ? "None" : x.InnerText; }
+        string diff = Tex("DiffuseSampler"), bump = Tex("BumpSampler"), spec = Tex("SpecSampler");
+        if (emissive > 0) {
+          sh.SelectSingleNode("Name").InnerText = "ped_emissive"; sh.SelectSingleNode("FileName").InnerText = "ped_emissive.sps";
+          sh.SelectSingleNode("Parameters").InnerXml = T("DiffuseSampler", diff) + T("VolumeSampler", "givemechecker") + T("BumpSampler", bump) + T("SpecSampler", spec) + V("umGlobalParams", 0.0025f, 0.0025f, 7, 7) + V("envEffFatThickness", 25, 25) + V("specularIntensityMult", 1) + V("specularFalloffMult", 100) + V("specularFresnel", 0.97f) + V("bumpiness", 1) + V("emissiveMultiplier", emissive) + V("detailSettings", 0, 0, 24) + V("StubbleControl", 2, 0.6f);
+          // en la ropa de GTA el canal azul del color de vértice es lo que deja brillar (el chaleco emisivo lo tiene a 240)
+          foreach (XmlElement g in d.SelectNodes("DrawableModelsHigh/Item/Geometries/Item")) {
+            if (g.SelectSingleNode("ShaderIndex").Attributes["value"].Value != "0") continue;
+            var lay = (XmlElement)g.SelectSingleNode("VertexBuffer/Layout"); var dat = Data(g);
+            int ci = -1, k = 0; foreach (XmlElement x in lay.ChildNodes) { if (x.Name == "Colour0") ci = k; k++; }
+            if (ci < 0 || dat == null) continue;
+            var sb = new System.Text.StringBuilder("\n");
+            foreach (var line in dat.InnerText.Split('\n')) {
+              var ln = line.Trim(); if (ln.Length == 0) continue;
+              var parts = ln.Split("   "); var c = parts[ci].Trim().Split(' '); c[2] = "240"; parts[ci] = string.Join(" ", c);
+              sb.Append("        ").Append(string.Join("   ", parts)).Append('\n');
+            }
+            dat.InnerText = sb.ToString();
+          }
+        }
+        if (reflect > 0) {
+          // como el chaleco reflectante: encima va una copia de la malla que solo refleja donde la textura no es transparente
+          var td = (XmlElement)d.SelectSingleNode("ShaderGroup/TextureDictionary");
+          if (td == null) { td = doc.CreateElement("TextureDictionary"); var sg = d.SelectSingleNode("ShaderGroup"); sg.InsertBefore(td, sg.FirstChild); }
+          var et = DDSIO.GetTexture(File.ReadAllBytes(env)); File.Copy(env, Path.Combine(dir, "vz_env.dds"), true);
+          var ti = doc.CreateElement("Item");
+          ti.InnerXml = "<Name>vz_env</Name><Unk32 value=\"128\" /><Usage>UNKNOWN</Usage><UsageFlags>X32, X64, X128, UNK24</UsageFlags><ExtraFlags value=\"0\" /><Width value=\"" + et.Width + "\" /><Height value=\"" + et.Height + "\" /><MipLevels value=\"" + et.Levels + "\" /><Format>" + et.Format + "</Format><FileName>vz_env.dds</FileName>";
+          td.AppendChild(ti);
+          var shaders = (XmlElement)d.SelectSingleNode("ShaderGroup/Shaders"); int idx = shaders.SelectNodes("Item").Count;
+          var ns = doc.CreateElement("Item");
+          ns.InnerXml = "<Name>reflect</Name><FileName>reflect_alpha.sps</FileName><RenderBucket value=\"2\" /><Parameters>" + T("DiffuseSampler", diff) + T("EnvironmentSampler", "vz_env") + V("useTessellation", 0) + V("reflectivePower", reflect) + "</Parameters>";
+          shaders.AppendChild(ns);
+          var keep = new HashSet<string> { "Position", "BlendWeights", "BlendIndices", "Normal", "Colour0", "TexCoord0" };
+          foreach (XmlElement geoms in d.SelectNodes("DrawableModelsHigh/Item/Geometries")) {
+            var src = new List<XmlElement>();
+            foreach (XmlElement g in geoms.SelectNodes("Item")) if (g.SelectSingleNode("ShaderIndex").Attributes["value"].Value == "0") src.Add(g);
+            foreach (var g0 in src) {
+              var g = (XmlElement)g0.CloneNode(true); g.SelectSingleNode("ShaderIndex").Attributes["value"].Value = idx.ToString();
+              var lay = (XmlElement)g.SelectSingleNode("VertexBuffer/Layout"); var dat = Data(g);
+              var names = new List<string>(); foreach (XmlElement x in lay.ChildNodes) names.Add(x.Name);
+              var sb = new System.Text.StringBuilder("\n");
+              foreach (var line in dat.InnerText.Split('\n')) {
+                var ln = line.Trim(); if (ln.Length == 0) continue;
+                var parts = ln.Split("   "); var o = new List<string>();
+                for (int i = 0; i < names.Count && i < parts.Length; i++) if (keep.Contains(names[i])) o.Add(parts[i].Trim());
+                sb.Append("        ").Append(string.Join("   ", o)).Append('\n');
+              }
+              dat.InnerText = sb.ToString();
+              foreach (var n in names) if (!keep.Contains(n)) lay.RemoveChild(lay.SelectSingleNode(n));
+              geoms.AppendChild(g);
+            }
+          }
+        }
+      }
+      var y2 = XmlYdd.GetYdd(doc, dir); File.WriteAllBytes(outp, y2.Save());
+    } finally { try { Directory.Delete(dir, true); } catch { } }
+  }
+}

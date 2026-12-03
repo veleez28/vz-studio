@@ -1,0 +1,3 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net8.0</TargetFramework><AllowUnsafeBlocks>true</AllowUnsafeBlocks><AssemblyName>SharpDX.Mathematics</AssemblyName><NoWarn>$(NoWarn);CS1591;CS0618</NoWarn><GenerateDocumentationFile>false</GenerateDocumentationFile><LangVersion>latest</LangVersion></PropertyGroup>
+</Project>
