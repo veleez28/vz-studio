@@ -17,6 +17,13 @@ jobs:
           dotnet-version: '8.0.x'
       - name: Compilar
         run: dotnet publish tools/vzfx/vzfx/vzfx.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o out
+      - name: Probar que arranca
+        shell: pwsh
+        run: |
+          '{"ytd":{"dds":"tools/vzfx/prueba.dds","name":"prueba","out":"prueba.ytd"}}' | Set-Content job.json
+          ./out/vzfx.exe job.json
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path prueba.ytd)) { throw "vzfx no funciona" }
+          Write-Host ("ytd de prueba: " + (Get-Item prueba.ytd).Length + " bytes")
       - name: Empaquetar
         shell: pwsh
         run: |
