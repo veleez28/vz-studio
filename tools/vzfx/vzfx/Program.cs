@@ -56,24 +56,8 @@ static class P {
         var sh = (XmlElement)d.SelectSingleNode("ShaderGroup/Shaders/Item"); if (sh == null) continue;   // sombreador 0 = modelo de alta calidad
         string Tex(string n) { var x = sh.SelectSingleNode("Parameters/Item[@name='" + n + "']/Name"); return x == null || x.InnerText == "" ? "None" : x.InnerText; }
         string diff = Tex("DiffuseSampler"), bump = Tex("BumpSampler"), spec = Tex("SpecSampler");
-        if (emissive > 0) {
-          sh.SelectSingleNode("Name").InnerText = "ped_emissive"; sh.SelectSingleNode("FileName").InnerText = "ped_emissive.sps";
-          sh.SelectSingleNode("Parameters").InnerXml = T("DiffuseSampler", diff) + T("VolumeSampler", "givemechecker") + T("BumpSampler", bump) + T("SpecSampler", spec) + V("umGlobalParams", 0.0025f, 0.0025f, 7, 7) + V("envEffFatThickness", 25, 25) + V("specularIntensityMult", 1) + V("specularFalloffMult", 100) + V("specularFresnel", 0.97f) + V("bumpiness", 1) + V("emissiveMultiplier", emissive) + V("detailSettings", 0, 0, 24) + V("StubbleControl", 2, 0.6f);
-          // en la ropa de GTA el canal azul del color de vértice es lo que deja brillar (el chaleco emisivo lo tiene a 240)
-          foreach (XmlElement g in d.SelectNodes("DrawableModelsHigh/Item/Geometries/Item")) {
-            if (g.SelectSingleNode("ShaderIndex").Attributes["value"].Value != "0") continue;
-            var lay = (XmlElement)g.SelectSingleNode("VertexBuffer/Layout"); var dat = Data(g);
-            int ci = -1, k = 0; foreach (XmlElement x in lay.ChildNodes) { if (x.Name == "Colour0") ci = k; k++; }
-            if (ci < 0 || dat == null) continue;
-            var sb = new System.Text.StringBuilder("\n");
-            foreach (var line in dat.InnerText.Split('\n')) {
-              var ln = line.Trim(); if (ln.Length == 0) continue;
-              var parts = ln.Split("   "); var c = parts[ci].Trim().Split(' '); c[2] = "240"; parts[ci] = string.Join(" ", c);
-              sb.Append("        ").Append(string.Join("   ", parts)).Append('\n');
-            }
-            dat.InnerText = sb.ToString();
-          }
-        }
+        // primero el reflejo: la copia de la malla se hace con los colores de vértice originales.
+        // (si se copiara después del brillo de noche, llevaría su marca de brillo y en el juego reflejaba la prenda entera)
         if (reflect > 0) {
           // como el chaleco reflectante: encima va una copia de la malla que solo refleja donde la textura no es transparente
           var td = (XmlElement)d.SelectSingleNode("ShaderGroup/TextureDictionary");
@@ -112,6 +96,24 @@ static class P {
               foreach (var n in names) if (!keep.Contains(n)) lay.RemoveChild(lay.SelectSingleNode(n));
               geoms.AppendChild(g);
             }
+          }
+        }
+        if (emissive > 0) {
+          sh.SelectSingleNode("Name").InnerText = "ped_emissive"; sh.SelectSingleNode("FileName").InnerText = "ped_emissive.sps";
+          sh.SelectSingleNode("Parameters").InnerXml = T("DiffuseSampler", diff) + T("VolumeSampler", "givemechecker") + T("BumpSampler", bump) + T("SpecSampler", spec) + V("umGlobalParams", 0.0025f, 0.0025f, 7, 7) + V("envEffFatThickness", 25, 25) + V("specularIntensityMult", 1) + V("specularFalloffMult", 100) + V("specularFresnel", 0.97f) + V("bumpiness", 1) + V("emissiveMultiplier", emissive) + V("detailSettings", 0, 0, 24) + V("StubbleControl", 2, 0.6f);
+          // en la ropa de GTA el canal azul del color de vértice es lo que deja brillar (el chaleco emisivo lo tiene a 240)
+          foreach (XmlElement g in d.SelectNodes("DrawableModelsHigh/Item/Geometries/Item")) {
+            if (g.SelectSingleNode("ShaderIndex").Attributes["value"].Value != "0") continue;
+            var lay = (XmlElement)g.SelectSingleNode("VertexBuffer/Layout"); var dat = Data(g);
+            int ci = -1, k = 0; foreach (XmlElement x in lay.ChildNodes) { if (x.Name == "Colour0") ci = k; k++; }
+            if (ci < 0 || dat == null) continue;
+            var sb = new System.Text.StringBuilder("\n");
+            foreach (var line in dat.InnerText.Split('\n')) {
+              var ln = line.Trim(); if (ln.Length == 0) continue;
+              var parts = ln.Split("   "); var c = parts[ci].Trim().Split(' '); c[2] = "240"; parts[ci] = string.Join(" ", c);
+              sb.Append("        ").Append(string.Join("   ", parts)).Append('\n');
+            }
+            dat.InnerText = sb.ToString();
           }
         }
       }
