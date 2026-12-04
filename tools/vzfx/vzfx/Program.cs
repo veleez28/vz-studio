@@ -17,9 +17,13 @@ static class P {
       if (job.TryGetProperty("ytd", out var yt)) MakeYtd(yt.GetProperty("dds").GetString(), yt.GetProperty("name").GetString(), yt.GetProperty("out").GetString());
       if (job.TryGetProperty("ydd", out var yd)) {
         float em = job.TryGetProperty("emissive", out var e) ? (float)e.GetDouble() : 0;
-        float rp = 0; string env = null;
-        if (job.TryGetProperty("reflect", out var r) && r.ValueKind == JsonValueKind.Object) { rp = (float)r.GetProperty("power").GetDouble(); env = r.GetProperty("env").GetString(); }
-        Ydd(yd.GetString(), job.GetProperty("out").GetString(), em, rp, env);
+        float rp = 0; string env = null, mask = null, tag = "x";
+        if (job.TryGetProperty("reflect", out var r) && r.ValueKind == JsonValueKind.Object) {
+          rp = (float)r.GetProperty("power").GetDouble(); env = r.GetProperty("env").GetString();
+          if (r.TryGetProperty("mask", out var m) && m.ValueKind == JsonValueKind.String) mask = m.GetString();
+          if (r.TryGetProperty("tag", out var tg) && tg.ValueKind == JsonValueKind.String) tag = tg.GetString();
+        }
+        Ydd(yd.GetString(), job.GetProperty("out").GetString(), em, rp, env, mask, tag);
       }
       Console.WriteLine("ok"); return 0;
     } catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 1; }
@@ -35,7 +39,8 @@ static class P {
   static string T(string n, string v) => "<Item name=\"" + n + "\" type=\"Texture\"><Name>" + v + "</Name></Item>";
   static XmlNode Data(XmlNode g) => g.SelectSingleNode("VertexBuffer/Data") ?? g.SelectSingleNode("VertexBuffer/Data1") ?? g.SelectSingleNode("VertexBuffer/Data2");
 
-  static void Ydd(string inp, string outp, float emissive, float reflect, string env) {
+  static string TexItem(string name, Texture t) => "<Name>" + name + "</Name><Unk32 value=\"128\" /><Usage>UNKNOWN</Usage><UsageFlags>X32, X64, X128, UNK24</UsageFlags><ExtraFlags value=\"0\" /><Width value=\"" + t.Width + "\" /><Height value=\"" + t.Height + "\" /><MipLevels value=\"" + t.Levels + "\" /><Format>" + t.Format + "</Format><FileName>" + name + ".dds</FileName>";
+  static void Ydd(string inp, string outp, float emissive, float reflect, string env, string mask = null, string tag = "x") {
     var data = File.ReadAllBytes(inp); var fe = RpfFile.CreateResourceFileEntry(ref data, 165); fe.Name = Path.GetFileName(inp); data = ResourceBuilder.Decompress(data);
     var y = new YddFile(); y.Load(data, fe);
     var dir = Path.Combine(Path.GetTempPath(), "vzfx_" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(dir);
@@ -67,13 +72,20 @@ static class P {
           // como el chaleco reflectante: encima va una copia de la malla que solo refleja donde la textura no es transparente
           var td = (XmlElement)d.SelectSingleNode("ShaderGroup/TextureDictionary");
           if (td == null) { td = doc.CreateElement("TextureDictionary"); var sg = d.SelectSingleNode("ShaderGroup"); sg.InsertBefore(td, sg.FirstChild); }
-          var et = DDSIO.GetTexture(File.ReadAllBytes(env)); File.Copy(env, Path.Combine(dir, "vz_env.dds"), true);
-          var ti = doc.CreateElement("Item");
-          ti.InnerXml = "<Name>vz_env</Name><Unk32 value=\"128\" /><Usage>UNKNOWN</Usage><UsageFlags>X32, X64, X128, UNK24</UsageFlags><ExtraFlags value=\"0\" /><Width value=\"" + et.Width + "\" /><Height value=\"" + et.Height + "\" /><MipLevels value=\"" + et.Levels + "\" /><Format>" + et.Format + "</Format><FileName>vz_env.dds</FileName>";
-          td.AppendChild(ti);
+          // el entorno que se refleja va dentro de la prenda, con un nombre por estilo (dos prendas con estilos distintos no se pisan)
+          string en = "vz_env_" + Path.GetFileNameWithoutExtension(env).Replace("env_", "");
+          var et = DDSIO.GetTexture(File.ReadAllBytes(env)); File.Copy(env, Path.Combine(dir, en + ".dds"), true);
+          var ti = doc.CreateElement("Item"); ti.InnerXml = TexItem(en, et); td.AppendChild(ti);
+          // máscara del reflejo en su propia textura, dentro de la prenda: así no se pierde cuando la textura normal se anima
+          // (la animación de FiveM cambia la textura entera) y la textura normal se queda tal cual, con toda su calidad
+          string rd = diff;
+          if (mask != null && File.Exists(mask)) {
+            rd = "vz_rm_" + tag; var mt = DDSIO.GetTexture(File.ReadAllBytes(mask)); File.Copy(mask, Path.Combine(dir, rd + ".dds"), true);
+            var mi = doc.CreateElement("Item"); mi.InnerXml = TexItem(rd, mt); td.AppendChild(mi);
+          }
           var shaders = (XmlElement)d.SelectSingleNode("ShaderGroup/Shaders"); int idx = shaders.SelectNodes("Item").Count;
           var ns = doc.CreateElement("Item");
-          ns.InnerXml = "<Name>reflect</Name><FileName>reflect_alpha.sps</FileName><RenderBucket value=\"2\" /><Parameters>" + T("DiffuseSampler", diff) + T("EnvironmentSampler", "vz_env") + V("useTessellation", 0) + V("reflectivePower", reflect) + "</Parameters>";
+          ns.InnerXml = "<Name>reflect</Name><FileName>reflect_alpha.sps</FileName><RenderBucket value=\"2\" /><Parameters>" + T("DiffuseSampler", rd) + T("EnvironmentSampler", en) + V("useTessellation", 0) + V("reflectivePower", reflect) + "</Parameters>";
           shaders.AppendChild(ns);
           var keep = new HashSet<string> { "Position", "BlendWeights", "BlendIndices", "Normal", "Colour0", "TexCoord0" };
           foreach (XmlElement geoms in d.SelectNodes("DrawableModelsHigh/Item/Geometries")) {
