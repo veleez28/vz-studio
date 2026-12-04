@@ -14,24 +14,30 @@ static class P {
   static int Main(string[] a) {
     try {
       var job = JsonDocument.Parse(File.ReadAllText(a[0])).RootElement;
-      if (job.TryGetProperty("ytd", out var yt)) MakeYtd(yt.GetProperty("dds").GetString(), yt.GetProperty("name").GetString(), yt.GetProperty("out").GetString());
+      if (job.TryGetProperty("ytd", out var yt)) MakeYtd(yt.GetProperty("dds").GetString(), yt.GetProperty("name").GetString(), yt.GetProperty("out").GetString(),
+        yt.TryGetProperty("mask", out var ym) ? ym.GetString() : null, yt.TryGetProperty("maskName", out var yn) ? yn.GetString() : null);
       if (job.TryGetProperty("ydd", out var yd)) {
         float em = job.TryGetProperty("emissive", out var e) ? (float)e.GetDouble() : 0;
-        float rp = 0; string env = null, mask = null, tag = "x";
+        float rp = 0; string env = null, mask = null, tag = "x", mname = null;
         if (job.TryGetProperty("reflect", out var r) && r.ValueKind == JsonValueKind.Object) {
           rp = (float)r.GetProperty("power").GetDouble(); env = r.GetProperty("env").GetString();
           if (r.TryGetProperty("mask", out var m) && m.ValueKind == JsonValueKind.String) mask = m.GetString();
           if (r.TryGetProperty("tag", out var tg) && tg.ValueKind == JsonValueKind.String) tag = tg.GetString();
+          if (r.TryGetProperty("maskName", out var mn) && mn.ValueKind == JsonValueKind.String) mname = mn.GetString();
         }
-        Ydd(yd.GetString(), job.GetProperty("out").GetString(), em, rp, env, mask, tag);
+        Ydd(yd.GetString(), job.GetProperty("out").GetString(), em, rp, env, mask, tag, mname);
       }
       Console.WriteLine("ok"); return 0;
     } catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 1; }
   }
 
-  static void MakeYtd(string dds, string name, string outp) {
+  // el .ytd de la prenda: la textura normal y, si hay reflejo, la máscara del reflejo como segunda textura
+  // (en el .ytd, igual que la textura normal: es lo que el juego seguro que encuentra)
+  static void MakeYtd(string dds, string name, string outp, string mask = null, string maskName = null) {
     var tex = DDSIO.GetTexture(File.ReadAllBytes(dds)); tex.Name = name; tex.NameHash = JenkHash.GenHash(name.ToLowerInvariant());
-    var td = new TextureDictionary(); td.BuildFromTextureList(new List<Texture> { tex });
+    var list = new List<Texture> { tex };
+    if (mask != null && maskName != null && File.Exists(mask)) { var mt = DDSIO.GetTexture(File.ReadAllBytes(mask)); mt.Name = maskName; mt.NameHash = JenkHash.GenHash(maskName.ToLowerInvariant()); list.Add(mt); }
+    var td = new TextureDictionary(); td.BuildFromTextureList(list);
     var y = new YtdFile { TextureDict = td }; File.WriteAllBytes(outp, y.Save());
   }
 
@@ -40,7 +46,7 @@ static class P {
   static XmlNode Data(XmlNode g) => g.SelectSingleNode("VertexBuffer/Data") ?? g.SelectSingleNode("VertexBuffer/Data1") ?? g.SelectSingleNode("VertexBuffer/Data2");
 
   static string TexItem(string name, Texture t) => "<Name>" + name + "</Name><Unk32 value=\"128\" /><Usage>UNKNOWN</Usage><UsageFlags>X32, X64, X128, UNK24</UsageFlags><ExtraFlags value=\"0\" /><Width value=\"" + t.Width + "\" /><Height value=\"" + t.Height + "\" /><MipLevels value=\"" + t.Levels + "\" /><Format>" + t.Format + "</Format><FileName>" + name + ".dds</FileName>";
-  static void Ydd(string inp, string outp, float emissive, float reflect, string env, string mask = null, string tag = "x") {
+  static void Ydd(string inp, string outp, float emissive, float reflect, string env, string mask = null, string tag = "x", string mname = null) {
     var data = File.ReadAllBytes(inp); var fe = RpfFile.CreateResourceFileEntry(ref data, 165); fe.Name = Path.GetFileName(inp); data = ResourceBuilder.Decompress(data);
     var y = new YddFile(); y.Load(data, fe);
     var dir = Path.Combine(Path.GetTempPath(), "vzfx_" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(dir);
@@ -78,8 +84,8 @@ static class P {
           var ti = doc.CreateElement("Item"); ti.InnerXml = TexItem(en, et); td.AppendChild(ti);
           // máscara del reflejo en su propia textura, dentro de la prenda: así no se pierde cuando la textura normal se anima
           // (la animación de FiveM cambia la textura entera) y la textura normal se queda tal cual, con toda su calidad
-          string rd = diff;
-          if (mask != null && File.Exists(mask)) {
+          string rd = mname ?? diff;   // máscara en el .ytd (lo normal); si no, dentro de la prenda
+          if (mname == null && mask != null && File.Exists(mask)) {
             rd = "vz_rm_" + tag; var mt = DDSIO.GetTexture(File.ReadAllBytes(mask)); File.Copy(mask, Path.Combine(dir, rd + ".dds"), true);
             var mi = doc.CreateElement("Item"); mi.InnerXml = TexItem(rd, mt); td.AppendChild(mi);
           }
