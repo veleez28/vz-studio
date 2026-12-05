@@ -116,6 +116,17 @@ static class P {
             dat.InnerText = sb.ToString();
           }
         }
+        // Brillo de noche + reflejo: la copia del reflejo va encima y tapaba el brillo. Encima de todo va otra copia de la prenda
+        // con el brillo (en el grupo de transparencias, como el reflejo), que solo se ve donde la textura no es transparente.
+        // Probado en el juego (prueba 6, forma A): brilla de noche y se ve el reflejo de día.
+        if (emissive > 0 && reflect > 0) {
+          var shs = (XmlElement)d.SelectSingleNode("ShaderGroup/Shaders"); int ti2 = shs.SelectNodes("Item").Count;
+          var cp = (XmlElement)shs.SelectNodes("Item")[0].CloneNode(true); cp.SelectSingleNode("RenderBucket").Attributes["value"].Value = "2"; shs.AppendChild(cp);
+          foreach (XmlElement geoms in d.SelectNodes("DrawableModelsHigh/Item/Geometries")) {
+            var src = new List<XmlElement>(); foreach (XmlElement g in geoms.SelectNodes("Item")) if (g.SelectSingleNode("ShaderIndex").Attributes["value"].Value == "0") src.Add(g);
+            foreach (var g0 in src) { var g = (XmlElement)g0.CloneNode(true); g.SelectSingleNode("ShaderIndex").Attributes["value"].Value = ti2.ToString(); geoms.AppendChild(g); }
+          }
+        }
       }
       var y2 = XmlYdd.GetYdd(doc, dir); File.WriteAllBytes(outp, y2.Save());
     } finally { try { Directory.Delete(dir, true); } catch { } }
