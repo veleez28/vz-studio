@@ -140,6 +140,7 @@ static class P {
 
   static void Attach(string inp, string outp, JsonElement at) {
     string objp = at.GetProperty("obj").GetString();
+    bool standalone = at.TryGetProperty("standalone", out var stj) && stj.ValueKind==JsonValueKind.True;
     string texp = at.TryGetProperty("tex", out var txj) ? txj.GetString() : null;
     int? forceBone = at.TryGetProperty("bone", out var bj) && bj.ValueKind==JsonValueKind.Number ? bj.GetInt32() : (int?)null;
     float scale = at.TryGetProperty("scale", out var sj) ? (float)sj.GetDouble() : 1f;
@@ -255,7 +256,14 @@ static class P {
       Data(geo).InnerText=vb.ToString();
       var ib=new System.Text.StringBuilder("\n        "); for(int i=0;i<outI.Count;i++){ ib.Append(outI[i]); ib.Append((i%45==44)?"\n        ":" "); }
       ((XmlElement)geo.SelectSingleNode("IndexBuffer/Data")).InnerText=ib.ToString()+"\n";
-      high.AppendChild(geo);
+      // Modo standalone: la prenda queda SOLO con el objeto (se vacían las geometrías originales y el objeto va en cada nivel de detalle)
+      if (standalone) {
+        foreach (var lod in new[]{"DrawableModelsHigh","DrawableModelsMed","DrawableModelsLow","DrawableModelsVLow"}) {
+          var gs=(XmlElement)draw.SelectSingleNode(lod+"/Item/Geometries"); if (gs==null) continue;
+          while (gs.FirstChild != null) gs.RemoveChild(gs.FirstChild);
+          gs.AppendChild(gs==high ? geo : (XmlElement)geo.CloneNode(true));
+        }
+      } else high.AppendChild(geo);
 
       var y2=XmlYdd.GetYdd(doc,dir); File.WriteAllBytes(outp,y2.Save());
       Console.Error.WriteLine("hueso="+bone+" verts="+outV.Count+" tris="+(outI.Count/3));
