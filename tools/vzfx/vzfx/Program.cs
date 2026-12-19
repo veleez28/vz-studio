@@ -209,7 +209,11 @@ static class P {
         var sh0=(XmlElement)shaders.SelectSingleNode("Item");
         var ns=(XmlElement)sh0.CloneNode(true);
         var dsamp=ns.SelectSingleNode("Parameters/Item[@name='DiffuseSampler']/Name"); if(dsamp!=null) dsamp.InnerText=tn;
-        shaderIdx=shaders.SelectNodes("Item").Count; shaders.AppendChild(ns);
+        if (standalone) {
+          // El objeto es la ÚNICA malla, así que va en el SHADER 0. El reflejo y el brillo de noche (que trabajan sobre el shader 0
+          // y sus geometrías) le afectan entonces a él, igual que a una prenda normal.
+          shaders.ReplaceChild(ns, sh0); shaderIdx=0;
+        } else { shaderIdx=shaders.SelectNodes("Item").Count; shaders.AppendChild(ns); }
       }
 
       // 3) elegir hueso: el más usado por los vértices de la prenda cercanos al objeto
